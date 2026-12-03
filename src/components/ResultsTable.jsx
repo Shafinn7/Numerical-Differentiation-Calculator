@@ -3,7 +3,11 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { METHOD_MAP } from '@/lib/contracts';
 import { compute } from '@/lib/engine';
-import { downloadCsv, downloadJson } from '@/lib/exportUtils';
+import {
+  buildMethodsLatex,
+  downloadCsv,
+  downloadJson,
+} from '@/lib/exportUtils';
 import { getMethodColor, METHOD_STYLES } from '@/lib/theme';
 import { useCalcStore } from '@/store/useCalcStore';
 
@@ -102,6 +106,7 @@ export default function ResultsTable() {
   const methods = useCalcStore((s) => s.methods);
 
   const [decimals, setDecimals] = useState(6);
+  const [copiedLatex, setCopiedLatex] = useState(false);
 
   const theme = useSyncExternalStore(
     subscribeTheme,
@@ -167,6 +172,17 @@ export default function ResultsTable() {
     );
   };
 
+  const handleCopyLatex = async () => {
+    const latex = buildMethodsLatex(fn, x, h, results);
+    try {
+      await navigator.clipboard.writeText(latex);
+      setCopiedLatex(true);
+      setTimeout(() => setCopiedLatex(false), 2000);
+    } catch {
+      window.prompt('Copy LaTeX:', latex);
+    }
+  };
+
   const firstParseError = results.find(
     (r) => r.error && r.samplePoints.length === 0
   )?.error;
@@ -216,6 +232,16 @@ export default function ResultsTable() {
             className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             JSON
+          </button>
+
+          <button
+            type="button"
+            disabled={results.length === 0}
+            onClick={handleCopyLatex}
+            aria-label="Copy substituted LaTeX formulas"
+            className="rounded-md border border-border-strong bg-surface px-2.5 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {copiedLatex ? 'Copied LaTeX!' : 'Copy LaTeX'}
           </button>
         </div>
       </div>

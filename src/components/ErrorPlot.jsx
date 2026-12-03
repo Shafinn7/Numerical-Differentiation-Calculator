@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useSyncExternalStore } from 'react';
+import { derivative, parse } from 'mathjs';
 import PlotlyChart from './PlotlyChart';
 import { METHOD_MAP } from '@/lib/contracts';
 import { errorSeries } from '@/lib/engine';
@@ -39,6 +40,63 @@ function getServerThemeSnapshot() {
 }
 
 /**
+ * Estimate higher-order Taylor truncation bound parameters (C, p) for a method
+ * using exact symbolic derivatives f''(x0) or f'''(x0) via math.js.
+ *
+ * @param {string} fnString
+ * @param {number} x0
+ * @returns {{ d2: number | null, d3: number | null }}
+ */
+function estimateHigherDerivatives(fnString, x0) {
+  try {
+    const node = parse(fnString.trim());
+    const d1 = derivative(node, 'x');
+    const d2Node = derivative(d1, 'x');
+    const d3Node = derivative(d2Node, 'x');
+
+    const raw2 = d2Node.evaluate({ x: x0 });
+    const num2 = typeof raw2 === 'number' ? raw2 : Number(raw2);
+    const d2 = Number.isFinite(num2) ? Math.abs(num2) : null;
+
+    const raw3 = d3Node.evaluate({ x: x0 });
+    const num3 = typeof raw3 === 'number' ? raw3 : Number(raw3);
+    const d3 = Number.isFinite(num3) ? Math.abs(num3) : null;
+
+    return { d2, d3 };
+  } catch {
+    return { d2: null, d3: null };
+  }
+}
+
+/**
+ * Return theoretical truncation bound coefficient C and order p for a method.
+ * @param {import('@/lib/contracts').MethodId} methodId
+ * @param {{ d2: number | null, d3: number | null }} derivs
+ * @returns {{ C: number, p: number } | null}
+ */
+function getMethodBound(methodId, derivs) {
+  if (methodId === 'forward' || methodId === 'backward' || methodId === 'div1') {
+    if (derivs.d2 !== null && derivs.d2 > 0) {
+      return { C: derivs.d2 / 2, p: 1 };
+    }
+    return null;
+  }
+  if (methodId === 'central') {
+    if (derivs.d3 !== null && derivs.d3 > 0) {
+      return { C: derivs.d3 / 6, p: 2 };
+    }
+    return null;
+  }
+  if (methodId === 'div2') {
+    if (derivs.d3 !== null && derivs.d3 > 0) {
+      return { C: derivs.d3 / 3, p: 2 };
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
  * Log-log plot of absolute error vs. step size h (1e-1 to 1e-14),
  * showing O(h) and O(h^2) reference slopes and the recommended step size.
  * @returns {import('react').JSX.Element}
@@ -67,6 +125,7 @@ export default function ErrorPlot() {
       null
     );
     let anchorErr = 0;
+    const higherDerivs = estimateHigherDerivatives(fn, x);
 
     for (const methodId of methods) {
       const series = errorSeries(fn, x, methodId);
@@ -113,6 +172,36 @@ export default function ErrorPlot() {
         },
         hovertemplate: `${meta.shortName}<br>h = %{x:.3e}<br>|err| = %{y:.3e}<extra></extra>`,
       });
+
+      // Theoretical Taylor truncation bound C * h^p for this method
+      const bound = getMethodBound(methodId, higherDerivs);
+      if (bound) {
+        const boundHs = [];
+        const boundErrs = [];
+        for (const hVal of hs) {
+          const val = bound.C * Math.pow(hVal, bound.p);
+          if (val >= MIN_PLOT_ERR) {
+            boundHs.push(hVal);
+            boundErrs.push(val);
+          }
+        }
+        if (boundHs.length >= 2) {
+          list.push({
+            type: 'scatter',
+            mode: 'lines',
+            name: `${meta.shortName} bound (${bound.C.toExponential(1)}·h^${bound.p})`,
+            x: boundHs,
+            y: boundErrs,
+            opacity: 0.6,
+            line: {
+              color,
+              width: 1.5,
+              dash: 'dot',
+            },
+            hovertemplate: `${meta.shortName} bound<br>C·h^${bound.p} = %{y:.3e}<extra></extra>`,
+          });
+        }
+      }
     }
 
     const validData = list.length > 0;
