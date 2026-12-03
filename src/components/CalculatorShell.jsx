@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import InputPanel from './InputPanel';
 import FunctionPlot from './FunctionPlot';
+import ResultsTabs from './ResultsTabs';
 import { useCalcStore } from '@/store/useCalcStore';
 
 /**
@@ -96,7 +97,7 @@ export default function CalculatorShell() {
         </div>
       )}
 
-      {/* Desktop-first 3-region workspace: Left (inputs) + Center (plots) + Right/Bottom (results) */}
+      {/* Desktop-first workspace: Left (inputs) + Main (FunctionPlot + Results/Error tabs) */}
       <div className="flex flex-col gap-5 md:flex-row md:items-start">
         {/* Persistent left sidebar on md+ */}
         <aside className="hidden md:block md:w-75 lg:w-80 shrink-0 rounded-xl border border-border-subtle bg-surface p-5 shadow-sm">
@@ -106,9 +107,8 @@ export default function CalculatorShell() {
           <InputPanel />
         </aside>
 
-        {/* Center + Right/Bottom region */}
-        <div className="grid min-w-0 flex-1 grid-cols-1 gap-5 xl:grid-cols-[1fr_320px]">
-          {/* Center area: Main Function Plot */}
+        {/* Center + Bottom tabbed analysis region */}
+        <div className="flex min-w-0 flex-1 flex-col gap-5">
           <section
             aria-label="Visualization workspace"
             className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm"
@@ -116,25 +116,7 @@ export default function CalculatorShell() {
             <FunctionPlot />
           </section>
 
-          {/* Right / Bottom area placeholder */}
-          <aside
-            aria-label="Results summary"
-            className="flex min-h-[220px] flex-col justify-between rounded-xl border border-dashed border-border-strong bg-surface p-6 shadow-sm"
-          >
-            <div>
-              <span className="inline-block rounded-md bg-elevated px-2.5 py-1 text-xs font-medium text-muted">
-                Right / Bottom Area &middot; Placeholder
-              </span>
-              <h2 className="mt-3 text-lg font-semibold text-primary">
-                Numerical Results &amp; Error Table
-              </h2>
-              <p className="mt-1 text-sm text-secondary">
-                Approximated f&prime;(x<sub>0</sub>), exact derivative, and
-                absolute/relative errors for each selected method will appear
-                here.
-              </p>
-            </div>
-          </aside>
+          <ResultsTabs />
         </div>
       </div>
     </div>
