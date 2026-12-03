@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import InputPanel from './InputPanel';
+import FunctionPlot from './FunctionPlot';
 import { useCalcStore } from '@/store/useCalcStore';
 
 /**
@@ -107,30 +108,12 @@ export default function CalculatorShell() {
 
         {/* Center + Right/Bottom region */}
         <div className="grid min-w-0 flex-1 grid-cols-1 gap-5 xl:grid-cols-[1fr_320px]">
-          {/* Center area placeholder */}
+          {/* Center area: Main Function Plot */}
           <section
             aria-label="Visualization workspace"
-            className="flex min-h-[420px] flex-col justify-between rounded-xl border border-dashed border-border-strong bg-surface p-6 shadow-sm"
+            className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm"
           >
-            <div>
-              <span className="inline-block rounded-md bg-elevated px-2.5 py-1 text-xs font-medium text-muted">
-                Center Area &middot; Placeholder
-              </span>
-              <h1 className="mt-3 text-lg font-semibold text-primary">
-                Function &amp; Error Convergence Plots
-              </h1>
-              <p className="mt-1 text-sm text-secondary">
-                Plotly visualizations for f(x), tangent/secant stencils, and
-                log-log |error| vs. h will render here.
-              </p>
-            </div>
-
-            <div className="mt-6 rounded-lg border border-border-subtle bg-elevated p-4 font-mono text-xs text-secondary">
-              <div>fn: {fn || '(empty)'}</div>
-              <div>x0: {x}</div>
-              <div>h: {h}</div>
-              <div>methods: [{methods.join(', ')}]</div>
-            </div>
+            <FunctionPlot />
           </section>
 
           {/* Right / Bottom area placeholder */}
