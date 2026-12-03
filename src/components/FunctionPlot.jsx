@@ -1,8 +1,16 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { derivative, parse } from 'mathjs';
 import PlotlyChart from './PlotlyChart';
+import AnimationControls from './AnimationControls';
 import { METHOD_MAP } from '@/lib/contracts';
 import { compute } from '@/lib/mock/compute';
 import { getMethodColor, getThemeTokens, METHOD_STYLES } from '@/lib/theme';
@@ -52,9 +60,211 @@ function getServerThemeSnapshot() {
 }
 
 /**
+ * Format the live HUD text showing current step size h and error.
+ * @param {number} stepH
+ * @param {import('@/lib/contracts').DiffResult[]} results
+ * @returns {string}
+ */
+function formatHudText(stepH, results) {
+  const hLabel = stepH >= 1e-4 ? stepH.toPrecision(4) : stepH.toExponential(2);
+  const firstWithErr = results.find(
+    (r) => typeof r.absError === 'number' && Number.isFinite(r.absError)
+  );
+  if (firstWithErr && typeof firstWithErr.absError === 'number') {
+    const meta = METHOD_MAP[firstWithErr.method];
+    return `h = ${hLabel} | ${meta.shortName} |err| = ${firstWithErr.absError.toExponential(2)}`;
+  }
+  return `h = ${hLabel}`;
+}
+
+/**
+ * Build the complete Plotly traces array for f(x), exact tangent, secant/parabola
+ * overlays, and stencil sample markers.
+ *
+ * @param {{
+ *   curveData: {
+ *     xs: number[],
+ *     ys: (number | null)[],
+ *     y0: number | null,
+ *     exactSlope: number | null,
+ *     parseError: string | null,
+ *   },
+ *   fn: string,
+ *   methodResults: import('@/lib/contracts').DiffResult[],
+ *   theme: 'light' | 'dark',
+ *   tokens: import('@/lib/theme').ThemeTokens,
+ *   lineWidth: number,
+ *   activeRange: [number, number],
+ *   stepH: number,
+ *   x: number,
+ *   showComparisonOverlay: boolean,
+ *   showSampleMarkers: boolean,
+ *   hiddenOverlayMethods: import('@/lib/contracts').MethodId[],
+ * }} params
+ * @returns {Record<string, unknown>[]}
+ */
+function buildTraces({
+  curveData,
+  fn,
+  methodResults,
+  theme,
+  tokens,
+  lineWidth,
+  activeRange,
+  stepH,
+  x,
+  showComparisonOverlay,
+  showSampleMarkers,
+  hiddenOverlayMethods,
+}) {
+  /** @type {Record<string, unknown>[]} */
+  const list = [];
+
+  if (!curveData.parseError && curveData.xs.length > 0) {
+    list.push({
+      type: 'scatter',
+      mode: 'lines',
+      name: `f(x) = ${fn.trim()}`,
+      x: curveData.xs,
+      y: curveData.ys,
+      connectgaps: false,
+      line: {
+        color: tokens.textPrimary,
+        width: lineWidth,
+      },
+      hovertemplate: 'x = %{x:.5g}<br>f(x) = %{y:.5g}<extra>f(x)</extra>',
+    });
+  }
+
+  const halfSpan = Math.max(
+    stepH * 1.5,
+    (activeRange[1] - activeRange[0]) * 0.22
+  );
+
+  // True tangent line (thick neutral line) when comparison overlay is active
+  if (
+    showComparisonOverlay &&
+    curveData.y0 !== null &&
+    curveData.exactSlope !== null
+  ) {
+    const xLeft = x - halfSpan;
+    const xRight = x + halfSpan;
+    const yLeft = curveData.y0 + curveData.exactSlope * (xLeft - x);
+    const yRight = curveData.y0 + curveData.exactSlope * (xRight - x);
+
+    list.push({
+      type: 'scatter',
+      mode: 'lines',
+      name: 'Exact tangent',
+      x: [xLeft, xRight],
+      y: [yLeft, yRight],
+      line: {
+        color: tokens.textSecondary,
+        width: lineWidth + 1.5,
+        dash: 'solid',
+      },
+      hovertemplate: `Exact tangent (slope = ${curveData.exactSlope.toPrecision(
+        6
+      )})<br>x = %{x:.5g}<br>y = %{y:.5g}<extra></extra>`,
+    });
+  }
+
+  for (const res of methodResults) {
+    if (hiddenOverlayMethods.includes(res.method)) continue;
+
+    const meta = METHOD_MAP[res.method];
+    const style = METHOD_STYLES[res.method];
+    const color = getMethodColor(res.method, theme);
+
+    if (showComparisonOverlay && !res.error && Number.isFinite(res.value)) {
+      if (res.method === 'div2' && res.samplePoints.length === 3) {
+        const [p0, p1, p2] = res.samplePoints;
+        const d01 = (p1.y - p0.y) / (p1.x - p0.x);
+        const d12 = (p2.y - p1.y) / (p2.x - p1.x);
+        const d012 = (d12 - d01) / (p2.x - p0.x);
+
+        const pMin = p0.x - 0.3 * stepH;
+        const pMax = p2.x + 0.3 * stepH;
+        const pStep = (pMax - pMin) / (PARABOLA_SAMPLES - 1);
+        const px = [];
+        const py = [];
+        for (let i = 0; i < PARABOLA_SAMPLES; i += 1) {
+          const t = pMin + i * pStep;
+          px.push(t);
+          py.push(p0.y + d01 * (t - p0.x) + d012 * (t - p0.x) * (t - p1.x));
+        }
+
+        list.push({
+          type: 'scatter',
+          mode: 'lines',
+          name: `${meta.shortName} P2(x) parabola`,
+          x: px,
+          y: py,
+          line: {
+            color,
+            width: lineWidth,
+            dash: style.dash,
+          },
+          hovertemplate: `${meta.shortName} P2(x) (slope at x0 = ${res.value.toPrecision(
+            6
+          )})<br>x = %{x:.5g}<br>P2(x) = %{y:.5g}<extra></extra>`,
+        });
+      } else if (curveData.y0 !== null) {
+        const xLeft = x - halfSpan;
+        const xRight = x + halfSpan;
+        const yLeft = curveData.y0 + res.value * (xLeft - x);
+        const yRight = curveData.y0 + res.value * (xRight - x);
+
+        list.push({
+          type: 'scatter',
+          mode: 'lines',
+          name: `${meta.shortName} line`,
+          x: [xLeft, xRight],
+          y: [yLeft, yRight],
+          line: {
+            color,
+            width: lineWidth,
+            dash: style.dash,
+          },
+          hovertemplate: `${meta.shortName} (slope = ${res.value.toPrecision(
+            6
+          )})<br>x = %{x:.5g}<br>y = %{y:.5g}<extra></extra>`,
+        });
+      }
+    }
+
+    if (showSampleMarkers && res.samplePoints.length > 0) {
+      list.push({
+        type: 'scatter',
+        mode: 'markers',
+        name: `${meta.shortName} stencil`,
+        x: res.samplePoints.map((pt) => pt.x),
+        y: res.samplePoints.map((pt) => pt.y),
+        text: res.samplePoints.map((pt) =>
+          pt.label ? `${meta.shortName}: ${pt.label}` : meta.shortName
+        ),
+        marker: {
+          color,
+          size: 9,
+          symbol: style.markerSymbol,
+          line: {
+            width: 1.5,
+            color: tokens.bgSurface,
+          },
+        },
+        hovertemplate:
+          '%{text}<br>x = %{x:.6g}<br>f(x) = %{y:.6g}<extra></extra>',
+      });
+    }
+  }
+
+  return list;
+}
+
+/**
  * Interactive Plotly visualization of f(x), the selected evaluation point x0,
  * secant/derivative overlays, exact tangent, 3-point div2 parabola, and
- * customizable style/legend controls.
+ * rAF-driven convergence animation.
  * @returns {import('react').JSX.Element}
  */
 export default function FunctionPlot() {
@@ -85,10 +295,26 @@ export default function FunctionPlot() {
   );
   const tokens = getThemeTokens(theme);
 
-  // Null means follow default range centered on x; tuple means user zoomed/panned.
   const [customRange, setCustomRange] = useState(
     /** @type {[number, number] | null} */ (null)
   );
+
+  // Refs for imperative 60fps Plotly.react updates without React re-renders
+  const graphDivRef = useRef(/** @type {HTMLElement | null} */ (null));
+  const plotlyRef = useRef(/** @type {{ react: Function } | null} */ (null));
+  const hudRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+
+  useEffect(() => {
+    let active = true;
+    import('plotly.js-cartesian-dist-min').then((mod) => {
+      if (active) {
+        plotlyRef.current = /** @type {{ react: Function }} */ (mod.default);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const defaultSpan = Math.max(5, 4 * h);
   const activeRange = useMemo(
@@ -96,7 +322,6 @@ export default function FunctionPlot() {
     [customRange, x, defaultSpan]
   );
 
-  // Sample f(x) at ~600 points over the visible x-range + evaluate f(x0) and exact f'(x0)
   const curveData = useMemo(() => {
     const trimmed = fn.trim();
     if (!trimmed) {
@@ -176,173 +401,42 @@ export default function FunctionPlot() {
     return { xs, ys, y0, exactSlope, invalidCount, parseError: null };
   }, [fn, x, activeRange]);
 
-  // Compute numerical results & stencil sample points for each selected method
   const methodResults = useMemo(() => {
     if (curveData.parseError) return [];
     return methods.map((methodId) => compute(fn, x, h, methodId));
   }, [fn, x, h, methods, curveData.parseError]);
 
-  const traces = useMemo(() => {
-    /** @type {Record<string, unknown>[]} */
-    const list = [];
-
-    if (!curveData.parseError && curveData.xs.length > 0) {
-      list.push({
-        type: 'scatter',
-        mode: 'lines',
-        name: `f(x) = ${fn.trim()}`,
-        x: curveData.xs,
-        y: curveData.ys,
-        connectgaps: false,
-        line: {
-          color: tokens.textPrimary,
-          width: lineWidth,
-        },
-        hovertemplate: 'x = %{x:.5g}<br>f(x) = %{y:.5g}<extra>f(x)</extra>',
-      });
-    }
-
-    const halfSpan = Math.max(
-      h * 1.5,
-      (activeRange[1] - activeRange[0]) * 0.22
-    );
-
-    // True tangent line (thick neutral line) when comparison overlay is active
-    if (
-      showComparisonOverlay &&
-      curveData.y0 !== null &&
-      curveData.exactSlope !== null
-    ) {
-      const xLeft = x - halfSpan;
-      const xRight = x + halfSpan;
-      const yLeft = curveData.y0 + curveData.exactSlope * (xLeft - x);
-      const yRight = curveData.y0 + curveData.exactSlope * (xRight - x);
-
-      list.push({
-        type: 'scatter',
-        mode: 'lines',
-        name: 'Exact tangent',
-        x: [xLeft, xRight],
-        y: [yLeft, yRight],
-        line: {
-          color: tokens.textSecondary,
-          width: lineWidth + 1.5,
-          dash: 'solid',
-        },
-        hovertemplate: `Exact tangent (slope = ${curveData.exactSlope.toPrecision(
-          6
-        )})<br>x = %{x:.5g}<br>y = %{y:.5g}<extra></extra>`,
-      });
-    }
-
-    for (const res of methodResults) {
-      const isHidden = hiddenOverlayMethods.includes(res.method);
-      if (isHidden) continue;
-
-      const meta = METHOD_MAP[res.method];
-      const style = METHOD_STYLES[res.method];
-      const color = getMethodColor(res.method, theme);
-
-      // Secant/derivative overlays (when comparison overlay is enabled)
-      if (showComparisonOverlay && !res.error && Number.isFinite(res.value)) {
-        if (res.method === 'div2' && res.samplePoints.length === 3) {
-          // Draw the 3-point Newton quadratic interpolating parabola P2(t)
-          const [p0, p1, p2] = res.samplePoints;
-          const d01 = (p1.y - p0.y) / (p1.x - p0.x);
-          const d12 = (p2.y - p1.y) / (p2.x - p1.x);
-          const d012 = (d12 - d01) / (p2.x - p0.x);
-
-          const pMin = p0.x - 0.3 * h;
-          const pMax = p2.x + 0.3 * h;
-          const pStep = (pMax - pMin) / (PARABOLA_SAMPLES - 1);
-          const px = [];
-          const py = [];
-          for (let i = 0; i < PARABOLA_SAMPLES; i += 1) {
-            const t = pMin + i * pStep;
-            px.push(t);
-            py.push(p0.y + d01 * (t - p0.x) + d012 * (t - p0.x) * (t - p1.x));
-          }
-
-          list.push({
-            type: 'scatter',
-            mode: 'lines',
-            name: `${meta.shortName} P2(x) parabola`,
-            x: px,
-            y: py,
-            line: {
-              color,
-              width: lineWidth,
-              dash: style.dash,
-            },
-            hovertemplate: `${meta.shortName} P2(x) (slope at x0 = ${res.value.toPrecision(
-              6
-            )})<br>x = %{x:.5g}<br>P2(x) = %{y:.5g}<extra></extra>`,
-          });
-        } else if (curveData.y0 !== null) {
-          const xLeft = x - halfSpan;
-          const xRight = x + halfSpan;
-          const yLeft = curveData.y0 + res.value * (xLeft - x);
-          const yRight = curveData.y0 + res.value * (xRight - x);
-
-          list.push({
-            type: 'scatter',
-            mode: 'lines',
-            name: `${meta.shortName} line`,
-            x: [xLeft, xRight],
-            y: [yLeft, yRight],
-            line: {
-              color,
-              width: lineWidth,
-              dash: style.dash,
-            },
-            hovertemplate: `${meta.shortName} (slope = ${res.value.toPrecision(
-              6
-            )})<br>x = %{x:.5g}<br>y = %{y:.5g}<extra></extra>`,
-          });
-        }
-      }
-
-      // Stencil sample point markers
-      if (showSampleMarkers && res.samplePoints.length > 0) {
-        list.push({
-          type: 'scatter',
-          mode: 'markers',
-          name: `${meta.shortName} stencil`,
-          x: res.samplePoints.map((pt) => pt.x),
-          y: res.samplePoints.map((pt) => pt.y),
-          text: res.samplePoints.map((pt) =>
-            pt.label ? `${meta.shortName}: ${pt.label}` : meta.shortName
-          ),
-          marker: {
-            color,
-            size: 9,
-            symbol: style.markerSymbol,
-            line: {
-              width: 1.5,
-              color: tokens.bgSurface,
-            },
-          },
-          hovertemplate:
-            '%{text}<br>x = %{x:.6g}<br>f(x) = %{y:.6g}<extra></extra>',
-        });
-      }
-    }
-
-    return list;
-  }, [
-    curveData,
-    fn,
-    methodResults,
-    theme,
-    tokens,
-    lineWidth,
-    activeRange,
-    h,
-    x,
-    showComparisonOverlay,
-    showSampleMarkers,
-    hiddenOverlayMethods,
-  ]);
+  const traces = useMemo(
+    () =>
+      buildTraces({
+        curveData,
+        fn,
+        methodResults,
+        theme,
+        tokens,
+        lineWidth,
+        activeRange,
+        stepH: h,
+        x,
+        showComparisonOverlay,
+        showSampleMarkers,
+        hiddenOverlayMethods,
+      }),
+    [
+      curveData,
+      fn,
+      methodResults,
+      theme,
+      tokens,
+      lineWidth,
+      activeRange,
+      h,
+      x,
+      showComparisonOverlay,
+      showSampleMarkers,
+      hiddenOverlayMethods,
+    ]
+  );
 
   const layout = useMemo(
     () => ({
@@ -391,6 +485,61 @@ export default function FunctionPlot() {
     }),
     [activeRange, showGrid, tokens, x]
   );
+
+  // Imperative frame update for 60fps convergence animation without React re-renders
+  const handleAnimFrame = useCallback(
+    (animatedH) => {
+      if (curveData.parseError) return;
+      const frameResults = methods.map((methodId) =>
+        compute(fn, x, animatedH, methodId)
+      );
+
+      if (hudRef.current) {
+        hudRef.current.textContent = formatHudText(animatedH, frameResults);
+      }
+
+      if (graphDivRef.current && plotlyRef.current) {
+        const nextTraces = buildTraces({
+          curveData,
+          fn,
+          methodResults: frameResults,
+          theme,
+          tokens,
+          lineWidth,
+          activeRange,
+          stepH: animatedH,
+          x,
+          showComparisonOverlay,
+          showSampleMarkers,
+          hiddenOverlayMethods,
+        });
+        plotlyRef.current.react(graphDivRef.current, nextTraces, layout);
+      }
+    },
+    [
+      curveData,
+      methods,
+      fn,
+      x,
+      theme,
+      tokens,
+      lineWidth,
+      activeRange,
+      showComparisonOverlay,
+      showSampleMarkers,
+      hiddenOverlayMethods,
+      layout,
+    ]
+  );
+
+  const handleAnimReset = useCallback(() => {
+    if (hudRef.current) {
+      hudRef.current.textContent = formatHudText(h, methodResults);
+    }
+    if (graphDivRef.current && plotlyRef.current) {
+      plotlyRef.current.react(graphDivRef.current, traces, layout);
+    }
+  }, [h, methodResults, traces, layout]);
 
   /**
    * Resample f(x) when the user zooms, pans, or resets the plot axes.
@@ -514,13 +663,21 @@ export default function FunctionPlot() {
         </div>
       </div>
 
-      {/* Main Plotly Canvas */}
+      {/* Main Plotly Canvas + Live HUD Overlay */}
       {curveData.parseError ? (
         <div className="flex h-[380px] items-center justify-center rounded-lg border border-red-500/30 bg-red-500/5 p-6 text-center text-sm text-red-600 dark:text-red-400">
           {curveData.parseError}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border-subtle">
+        <div className="relative overflow-hidden rounded-lg border border-border-subtle">
+          <div
+            ref={hudRef}
+            aria-live="off"
+            className="pointer-events-none absolute top-2.5 left-14 z-10 rounded-md border border-border-subtle bg-surface/90 px-2.5 py-1 font-mono text-xs text-primary shadow-xs backdrop-blur-xs"
+          >
+            {formatHudText(h, methodResults)}
+          </div>
+
           <PlotlyChart
             data={traces}
             layout={layout}
@@ -531,11 +688,25 @@ export default function FunctionPlot() {
             }}
             useResizeHandler
             style={{ width: '100%', height: '380px' }}
+            onInitialized={(_, gd) => {
+              graphDivRef.current = gd;
+            }}
+            onUpdate={(_, gd) => {
+              graphDivRef.current = gd;
+            }}
             onRelayout={handleRelayout}
             onClick={handleClick}
           />
         </div>
       )}
+
+      {/* Convergence Animation Controller */}
+      <AnimationControls
+        targetH={h}
+        disabled={Boolean(curveData.parseError)}
+        onFrame={handleAnimFrame}
+        onReset={handleAnimReset}
+      />
 
       {/* Interactive Legend (toggle on/off per method + exact tangent indicator) */}
       <div
