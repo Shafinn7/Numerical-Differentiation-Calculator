@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { METHOD_MAP } from '@/lib/contracts';
-import { compute } from '@/lib/mock/compute';
+import { compute } from '@/lib/engine';
 import { downloadCsv, downloadJson } from '@/lib/exportUtils';
 import { getMethodColor, METHOD_STYLES } from '@/lib/theme';
 import { useCalcStore } from '@/store/useCalcStore';

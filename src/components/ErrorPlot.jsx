@@ -3,7 +3,7 @@
 import { useMemo, useRef, useSyncExternalStore } from 'react';
 import PlotlyChart from './PlotlyChart';
 import { METHOD_MAP } from '@/lib/contracts';
-import { errorSeries } from '@/lib/mock/errorSeries';
+import { errorSeries } from '@/lib/engine';
 import {
   downloadCsv,
   downloadJson,

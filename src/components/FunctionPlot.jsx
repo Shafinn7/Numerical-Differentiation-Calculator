@@ -12,7 +12,7 @@ import { derivative, parse } from 'mathjs';
 import PlotlyChart from './PlotlyChart';
 import AnimationControls from './AnimationControls';
 import { METHOD_MAP } from '@/lib/contracts';
-import { compute } from '@/lib/mock/compute';
+import { compute } from '@/lib/engine';
 import { getMethodColor, getThemeTokens, METHOD_STYLES } from '@/lib/theme';
 import { downloadPlotlyImage } from '@/lib/exportUtils';
 import { useCalcStore } from '@/store/useCalcStore';
@@ -266,20 +266,54 @@ function buildTraces({
  * Interactive Plotly visualization of f(x), the selected evaluation point x0,
  * secant/derivative overlays, exact tangent, 3-point div2 parabola, and
  * rAF-driven convergence animation.
+ *
+ * When `demoConfig` is provided, the component runs with isolated local state
+ * (used in Tutorial walkthrough steps) instead of reading/mutating the global store.
+ *
+ * @param {{
+ *   demoConfig?: {
+ *     fn: string,
+ *     x: number,
+ *     h: number,
+ *     methods: import('@/lib/contracts').MethodId[],
+ *     height?: number,
+ *   }
+ * }} [props]
  * @returns {import('react').JSX.Element}
  */
-export default function FunctionPlot() {
-  const fn = useCalcStore((s) => s.fn);
-  const x = useCalcStore((s) => s.x);
-  const h = useCalcStore((s) => s.h);
-  const methods = useCalcStore((s) => s.methods);
-  const setX = useCalcStore((s) => s.setX);
+export default function FunctionPlot({ demoConfig } = {}) {
+  const isDemo = Boolean(demoConfig);
+  const plotHeight = demoConfig?.height ?? 380;
 
-  const showComparisonOverlay = useCalcStore((s) => s.showComparisonOverlay);
-  const showSampleMarkers = useCalcStore((s) => s.showSampleMarkers);
-  const showGrid = useCalcStore((s) => s.showGrid);
-  const lineWidth = useCalcStore((s) => s.lineWidth);
-  const hiddenOverlayMethods = useCalcStore((s) => s.hiddenOverlayMethods);
+  const storeFn = useCalcStore((s) => s.fn);
+  const storeX = useCalcStore((s) => s.x);
+  const storeH = useCalcStore((s) => s.h);
+  const storeMethods = useCalcStore((s) => s.methods);
+  const storeSetX = useCalcStore((s) => s.setX);
+
+  const [demoX, setDemoX] = useState(demoConfig?.x ?? 1);
+  const [demoH, setDemoH] = useState(demoConfig?.h ?? 0.5);
+
+  const fn = demoConfig ? demoConfig.fn : storeFn;
+  const x = demoConfig ? demoX : storeX;
+  const h = demoConfig ? demoH : storeH;
+  const methods = demoConfig ? demoConfig.methods : storeMethods;
+  const setX = demoConfig ? setDemoX : storeSetX;
+
+  const storeShowOverlay = useCalcStore((s) => s.showComparisonOverlay);
+  const storeShowMarkers = useCalcStore((s) => s.showSampleMarkers);
+  const storeShowGrid = useCalcStore((s) => s.showGrid);
+  const storeLineWidth = useCalcStore((s) => s.lineWidth);
+  const storeHiddenMethods = useCalcStore((s) => s.hiddenOverlayMethods);
+
+  const showComparisonOverlay = isDemo ? true : storeShowOverlay;
+  const showSampleMarkers = isDemo ? true : storeShowMarkers;
+  const showGrid = isDemo ? true : storeShowGrid;
+  const lineWidth = isDemo ? 2 : storeLineWidth;
+  const hiddenOverlayMethods = useMemo(
+    () => (isDemo ? [] : storeHiddenMethods),
+    [isDemo, storeHiddenMethods]
+  );
 
   const setShowComparisonOverlay = useCalcStore(
     (s) => s.setShowComparisonOverlay
@@ -442,7 +476,7 @@ export default function FunctionPlot() {
   const layout = useMemo(
     () => ({
       autosize: true,
-      height: 380,
+      height: plotHeight,
       margin: { l: 54, r: 20, t: 20, b: 44 },
       paper_bgcolor: tokens.plotBg,
       plot_bgcolor: tokens.plotBg,
@@ -484,7 +518,7 @@ export default function FunctionPlot() {
       ],
       hovermode: 'closest',
     }),
-    [activeRange, showGrid, tokens, x]
+    [activeRange, plotHeight, showGrid, tokens, x]
   );
 
   // Imperative frame update for 60fps convergence animation without React re-renders
@@ -592,105 +626,142 @@ export default function FunctionPlot() {
 
   return (
     <div className="space-y-3">
-      {/* Header & Style Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-base font-semibold text-primary">
-            Function &amp; Stencil Plot
-          </h1>
-          <p className="text-xs text-muted">
-            Click anywhere on the curve to move x<sub>0</sub>, or drag to zoom
-            and pan.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
-            <input
-              type="checkbox"
-              checked={showComparisonOverlay}
-              onChange={(e) => setShowComparisonOverlay(e.target.checked)}
-              className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
-            />
-            Comparison overlay
-          </label>
-
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
-            <input
-              type="checkbox"
-              checked={showSampleMarkers}
-              onChange={(e) => setShowSampleMarkers(e.target.checked)}
-              className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
-            />
-            Markers
-          </label>
-
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
-            <input
-              type="checkbox"
-              checked={showGrid}
-              onChange={(e) => setShowGrid(e.target.checked)}
-              className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
-            />
-            Grid
-          </label>
-
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs text-primary">
-            <label htmlFor="plot-line-width" className="text-muted">
-              Width
-            </label>
-            <select
-              id="plot-line-width"
-              value={lineWidth}
-              onChange={(e) => setLineWidth(Number(e.target.value))}
-              className="bg-transparent font-mono text-xs font-medium text-primary focus:outline-none"
-            >
-              <option value={1.5}>1.5px</option>
-              <option value={2}>2px</option>
-              <option value={3}>3px</option>
-              <option value={4}>4px</option>
-            </select>
+      {/* Header & Style Controls (or compact local h slider in demo mode) */}
+      {isDemo ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-elevated/60 px-3 py-2">
+          <div className="flex items-center gap-2 text-xs text-secondary">
+            <span className="font-mono font-medium text-primary">
+              f(x) = {fn}
+            </span>
+            <span>&middot;</span>
+            <span className="font-mono">x0 = {x}</span>
           </div>
 
-          {customRange !== null && (
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="demo-h-slider"
+              className="text-xs font-medium text-muted"
+            >
+              Step h
+            </label>
+            <input
+              id="demo-h-slider"
+              type="range"
+              min={0.05}
+              max={1.2}
+              step={0.05}
+              value={h}
+              onChange={(e) => setDemoH(Number(e.target.value))}
+              className="w-28 cursor-pointer accent-[var(--accent-primary)]"
+            />
+            <span className="w-12 text-right font-mono text-xs text-primary">
+              {h.toFixed(2)}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-base font-semibold text-primary">
+              Function &amp; Stencil Plot
+            </h1>
+            <p className="text-xs text-muted">
+              Click anywhere on the curve to move x<sub>0</sub>, or drag to zoom
+              and pan.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
+              <input
+                type="checkbox"
+                checked={showComparisonOverlay}
+                onChange={(e) => setShowComparisonOverlay(e.target.checked)}
+                className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
+              />
+              Comparison overlay
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
+              <input
+                type="checkbox"
+                checked={showSampleMarkers}
+                onChange={(e) => setShowSampleMarkers(e.target.checked)}
+                className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
+              />
+              Markers
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
+              <input
+                type="checkbox"
+                checked={showGrid}
+                onChange={(e) => setShowGrid(e.target.checked)}
+                className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
+              />
+              Grid
+            </label>
+
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs text-primary">
+              <label htmlFor="plot-line-width" className="text-muted">
+                Width
+              </label>
+              <select
+                id="plot-line-width"
+                value={lineWidth}
+                onChange={(e) => setLineWidth(Number(e.target.value))}
+                className="bg-transparent font-mono text-xs font-medium text-primary focus:outline-none"
+              >
+                <option value={1.5}>1.5px</option>
+                <option value={2}>2px</option>
+                <option value={3}>3px</option>
+                <option value={4}>4px</option>
+              </select>
+            </div>
+
+            {customRange !== null && (
+              <button
+                type="button"
+                onClick={() => setCustomRange(null)}
+                className="rounded-md border border-border-strong bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-muted-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                Reset view
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setCustomRange(null)}
-              className="rounded-md border border-border-strong bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-muted-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              disabled={Boolean(curveData.parseError)}
+              onClick={() =>
+                downloadPlotlyImage(graphDivRef.current, 'png', 'function-plot')
+              }
+              aria-label="Export function plot as PNG"
+              className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              Reset view
+              PNG
             </button>
-          )}
 
-          <button
-            type="button"
-            disabled={Boolean(curveData.parseError)}
-            onClick={() =>
-              downloadPlotlyImage(graphDivRef.current, 'png', 'function-plot')
-            }
-            aria-label="Export function plot as PNG"
-            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            PNG
-          </button>
-
-          <button
-            type="button"
-            disabled={Boolean(curveData.parseError)}
-            onClick={() =>
-              downloadPlotlyImage(graphDivRef.current, 'svg', 'function-plot')
-            }
-            aria-label="Export function plot as SVG"
-            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            SVG
-          </button>
+            <button
+              type="button"
+              disabled={Boolean(curveData.parseError)}
+              onClick={() =>
+                downloadPlotlyImage(graphDivRef.current, 'svg', 'function-plot')
+              }
+              aria-label="Export function plot as SVG"
+              className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              SVG
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Plotly Canvas + Live HUD Overlay */}
       {curveData.parseError ? (
-        <div className="flex h-[380px] items-center justify-center rounded-lg border border-red-500/30 bg-red-500/5 p-6 text-center text-sm text-red-600 dark:text-red-400">
+        <div
+          style={{ height: `${plotHeight}px` }}
+          className="flex items-center justify-center rounded-lg border border-red-500/30 bg-red-500/5 p-6 text-center text-sm text-red-600 dark:text-red-400"
+        >
           {curveData.parseError}
         </div>
       ) : (
@@ -712,7 +783,7 @@ export default function FunctionPlot() {
               modeBarButtonsToRemove: ['lasso2d', 'select2d'],
             }}
             useResizeHandler
-            style={{ width: '100%', height: '380px' }}
+            style={{ width: '100%', height: `${plotHeight}px` }}
             onInitialized={(_, gd) => {
               graphDivRef.current = gd;
             }}
@@ -725,13 +796,15 @@ export default function FunctionPlot() {
         </div>
       )}
 
-      {/* Convergence Animation Controller */}
-      <AnimationControls
-        targetH={h}
-        disabled={Boolean(curveData.parseError)}
-        onFrame={handleAnimFrame}
-        onReset={handleAnimReset}
-      />
+      {/* Convergence Animation Controller (main calculator only) */}
+      {!isDemo && (
+        <AnimationControls
+          targetH={h}
+          disabled={Boolean(curveData.parseError)}
+          onFrame={handleAnimFrame}
+          onReset={handleAnimReset}
+        />
+      )}
 
       {/* Interactive Legend (toggle on/off per method + exact tangent indicator) */}
       <div
