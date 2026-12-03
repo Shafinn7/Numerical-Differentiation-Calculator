@@ -3,6 +3,7 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { METHOD_MAP } from '@/lib/contracts';
 import { compute } from '@/lib/mock/compute';
+import { downloadCsv, downloadJson } from '@/lib/exportUtils';
 import { getMethodColor, METHOD_STYLES } from '@/lib/theme';
 import { useCalcStore } from '@/store/useCalcStore';
 
@@ -133,6 +134,43 @@ export default function ResultsTable() {
     return bestId;
   }, [results]);
 
+  const handleExportCsv = () => {
+    const headers = [
+      'method',
+      'name',
+      'x0',
+      'h',
+      'value',
+      'exact',
+      'absError',
+      'relError',
+      'error',
+    ];
+    const rows = results.map((res) => [
+      res.method,
+      METHOD_MAP[res.method].name,
+      res.x,
+      res.h,
+      Number.isFinite(res.value) ? res.value : '',
+      res.exact ?? '',
+      res.absError ?? '',
+      res.relError ?? '',
+      res.error ?? '',
+    ]);
+    downloadCsv(headers, rows, 'differentiation-results.csv');
+  };
+
+  const handleExportJson = () => {
+    downloadJson(
+      { fn, x, h, results },
+      'differentiation-results.json'
+    );
+  };
+
+  const firstParseError = results.find(
+    (r) => r.error && r.samplePoints.length === 0
+  )?.error;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -142,23 +180,54 @@ export default function ResultsTable() {
           <span className="font-mono text-primary">h = {h}</span>.
         </p>
 
-        <div className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs">
-          <label htmlFor="results-precision" className="text-muted">
-            Precision
-          </label>
-          <select
-            id="results-precision"
-            value={decimals}
-            onChange={(e) => setDecimals(Number(e.target.value))}
-            className="bg-transparent font-mono font-medium text-primary focus:outline-none"
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs">
+            <label htmlFor="results-precision" className="text-muted">
+              Precision
+            </label>
+            <select
+              id="results-precision"
+              value={decimals}
+              onChange={(e) => setDecimals(Number(e.target.value))}
+              className="bg-transparent font-mono font-medium text-primary focus:outline-none"
+            >
+              <option value={4}>4 digits</option>
+              <option value={6}>6 digits</option>
+              <option value={8}>8 digits</option>
+              <option value={12}>12 digits</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            disabled={results.length === 0}
+            onClick={handleExportCsv}
+            aria-label="Export results table as CSV"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <option value={4}>4 digits</option>
-            <option value={6}>6 digits</option>
-            <option value={8}>8 digits</option>
-            <option value={12}>12 digits</option>
-          </select>
+            CSV
+          </button>
+
+          <button
+            type="button"
+            disabled={results.length === 0}
+            onClick={handleExportJson}
+            aria-label="Export results table as JSON"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            JSON
+          </button>
         </div>
       </div>
+
+      {firstParseError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400"
+        >
+          Unable to evaluate: {firstParseError}
+        </p>
+      )}
 
       {methods.length === 0 ? (
         <div className="rounded-lg border border-border-subtle bg-elevated/50 p-6 text-center text-sm text-muted">

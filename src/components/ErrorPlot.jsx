@@ -1,9 +1,14 @@
 'use client';
 
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useSyncExternalStore } from 'react';
 import PlotlyChart from './PlotlyChart';
 import { METHOD_MAP } from '@/lib/contracts';
 import { errorSeries } from '@/lib/mock/errorSeries';
+import {
+  downloadCsv,
+  downloadJson,
+  downloadPlotlyImage,
+} from '@/lib/exportUtils';
 import { getMethodColor, getThemeTokens, METHOD_STYLES } from '@/lib/theme';
 import { useCalcStore } from '@/store/useCalcStore';
 
@@ -49,10 +54,13 @@ export default function ErrorPlot() {
     getServerThemeSnapshot
   );
   const tokens = getThemeTokens(theme);
+  const graphDivRef = useRef(/** @type {HTMLElement | null} */ (null));
 
-  const { traces, recommended, hasData } = useMemo(() => {
+  const { traces, recommended, hasData, rawSeriesByMethod } = useMemo(() => {
     /** @type {Record<string, unknown>[]} */
     const list = [];
+    /** @type {Record<string, import('@/lib/contracts').ErrorSeriesPoint[]>} */
+    const seriesMap = {};
     let bestH = /** @type {number | null} */ (null);
     let bestErr = Infinity;
     let bestMethod = /** @type {import('@/lib/contracts').MethodId | null} */ (
@@ -63,6 +71,7 @@ export default function ErrorPlot() {
     for (const methodId of methods) {
       const series = errorSeries(fn, x, methodId);
       if (series.length === 0) continue;
+      seriesMap[methodId] = series;
 
       const meta = METHOD_MAP[methodId];
       const style = METHOD_STYLES[methodId];
@@ -152,6 +161,7 @@ export default function ErrorPlot() {
           ? { h: bestH, absError: bestErr, method: bestMethod }
           : null,
       hasData: validData,
+      rawSeriesByMethod: seriesMap,
     };
   }, [fn, x, methods, theme, tokens]);
 
@@ -228,6 +238,25 @@ export default function ErrorPlot() {
     };
   }, [recommended, tokens]);
 
+  const handleExportCsv = () => {
+    const headers = ['method', 'h', 'absError'];
+    /** @type {Array<Array<unknown>>} */
+    const rows = [];
+    for (const [methodId, pts] of Object.entries(rawSeriesByMethod)) {
+      for (const pt of pts) {
+        rows.push([methodId, pt.h, pt.absError]);
+      }
+    }
+    downloadCsv(headers, rows, 'error-series.csv');
+  };
+
+  const handleExportJson = () => {
+    downloadJson(
+      { fn, x, recommended, series: rawSeriesByMethod },
+      'error-series.json'
+    );
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -237,19 +266,65 @@ export default function ErrorPlot() {
           V-curve).
         </p>
 
-        {recommended && (
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-accent/30 bg-accent/10 px-2.5 py-1 font-mono text-xs font-medium text-accent">
-            Recommended h*: {recommended.h.toExponential(2)} (
-            {METHOD_MAP[recommended.method].shortName})
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {recommended && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-accent/30 bg-accent/10 px-2.5 py-1 font-mono text-xs font-medium text-accent">
+              Recommended h*: {recommended.h.toExponential(2)} (
+              {METHOD_MAP[recommended.method].shortName})
+            </span>
+          )}
+
+          <button
+            type="button"
+            disabled={!hasData}
+            onClick={() =>
+              downloadPlotlyImage(graphDivRef.current, 'png', 'error-plot')
+            }
+            aria-label="Export error plot as PNG"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            PNG
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasData}
+            onClick={() =>
+              downloadPlotlyImage(graphDivRef.current, 'svg', 'error-plot')
+            }
+            aria-label="Export error plot as SVG"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            SVG
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasData}
+            onClick={handleExportCsv}
+            aria-label="Export error series as CSV"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            CSV
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasData}
+            onClick={handleExportJson}
+            aria-label="Export error series as JSON"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            JSON
+          </button>
+        </div>
       </div>
 
       {!hasData ? (
         <div className="flex h-[340px] items-center justify-center rounded-lg border border-border-subtle bg-elevated/50 p-6 text-center text-sm text-muted">
           {methods.length === 0
             ? 'Select at least one method to view the error convergence plot.'
-            : 'Exact symbolic derivative is unavailable for this function, so error series cannot be plotted.'}
+            : 'Exact symbolic derivative is unavailable or function is invalid, so error series cannot be plotted.'}
         </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-border-subtle">
@@ -263,6 +338,12 @@ export default function ErrorPlot() {
             }}
             useResizeHandler
             style={{ width: '100%', height: '340px' }}
+            onInitialized={(_, gd) => {
+              graphDivRef.current = gd;
+            }}
+            onUpdate={(_, gd) => {
+              graphDivRef.current = gd;
+            }}
           />
         </div>
       )}

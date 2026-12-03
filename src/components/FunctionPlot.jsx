@@ -14,6 +14,7 @@ import AnimationControls from './AnimationControls';
 import { METHOD_MAP } from '@/lib/contracts';
 import { compute } from '@/lib/mock/compute';
 import { getMethodColor, getThemeTokens, METHOD_STYLES } from '@/lib/theme';
+import { downloadPlotlyImage } from '@/lib/exportUtils';
 import { useCalcStore } from '@/store/useCalcStore';
 
 const SAMPLE_COUNT = 600;
@@ -655,11 +656,35 @@ export default function FunctionPlot() {
             <button
               type="button"
               onClick={() => setCustomRange(null)}
-              className="rounded-md border border-border-strong bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-muted-bg"
+              className="rounded-md border border-border-strong bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-muted-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               Reset view
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={Boolean(curveData.parseError)}
+            onClick={() =>
+              downloadPlotlyImage(graphDivRef.current, 'png', 'function-plot')
+            }
+            aria-label="Export function plot as PNG"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            PNG
+          </button>
+
+          <button
+            type="button"
+            disabled={Boolean(curveData.parseError)}
+            onClick={() =>
+              downloadPlotlyImage(graphDivRef.current, 'svg', 'function-plot')
+            }
+            aria-label="Export function plot as SVG"
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-xs font-medium text-primary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            SVG
+          </button>
         </div>
       </div>
 
@@ -797,6 +822,16 @@ export default function FunctionPlot() {
             P<sub>2</sub>&prime;(x<sub>0</sub>)
           </span>
           .
+        </p>
+      )}
+
+      {!curveData.parseError && curveData.y0 === null && (
+        <p
+          role="status"
+          className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          Point warning: f({x}) is undefined or singular (possible division by
+          zero or out-of-domain input). Try choosing a nearby x<sub>0</sub>.
         </p>
       )}
 
