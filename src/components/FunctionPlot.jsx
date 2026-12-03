@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { parse } from 'mathjs';
+import { derivative, parse } from 'mathjs';
 import PlotlyChart from './PlotlyChart';
 import { METHOD_MAP } from '@/lib/contracts';
 import { compute } from '@/lib/mock/compute';
@@ -9,6 +9,19 @@ import { getMethodColor, getThemeTokens, METHOD_STYLES } from '@/lib/theme';
 import { useCalcStore } from '@/store/useCalcStore';
 
 const SAMPLE_COUNT = 600;
+const PARABOLA_SAMPLES = 45;
+
+/**
+ * Map Plotly dash names to SVG stroke-dasharray values for the interactive legend.
+ * @type {Record<string, string | undefined>}
+ */
+const DASH_ARRAY_MAP = {
+  solid: undefined,
+  dash: '6,3',
+  dot: '2,3',
+  dashdot: '6,2,2,2',
+  longdash: '10,3',
+};
 
 /**
  * Subscribe to `.dark` class mutations on `document.documentElement`.
@@ -40,7 +53,8 @@ function getServerThemeSnapshot() {
 
 /**
  * Interactive Plotly visualization of f(x), the selected evaluation point x0,
- * and the stencil sample points for each active differentiation method.
+ * secant/derivative overlays, exact tangent, 3-point div2 parabola, and
+ * customizable style/legend controls.
  * @returns {import('react').JSX.Element}
  */
 export default function FunctionPlot() {
@@ -49,6 +63,20 @@ export default function FunctionPlot() {
   const h = useCalcStore((s) => s.h);
   const methods = useCalcStore((s) => s.methods);
   const setX = useCalcStore((s) => s.setX);
+
+  const showComparisonOverlay = useCalcStore((s) => s.showComparisonOverlay);
+  const showSampleMarkers = useCalcStore((s) => s.showSampleMarkers);
+  const showGrid = useCalcStore((s) => s.showGrid);
+  const lineWidth = useCalcStore((s) => s.lineWidth);
+  const hiddenOverlayMethods = useCalcStore((s) => s.hiddenOverlayMethods);
+
+  const setShowComparisonOverlay = useCalcStore(
+    (s) => s.setShowComparisonOverlay
+  );
+  const setShowSampleMarkers = useCalcStore((s) => s.setShowSampleMarkers);
+  const setShowGrid = useCalcStore((s) => s.setShowGrid);
+  const setLineWidth = useCalcStore((s) => s.setLineWidth);
+  const toggleOverlayMethod = useCalcStore((s) => s.toggleOverlayMethod);
 
   const theme = useSyncExternalStore(
     subscribeTheme,
@@ -68,29 +96,55 @@ export default function FunctionPlot() {
     [customRange, x, defaultSpan]
   );
 
-  // Sample f(x) at ~600 points over the visible x-range
+  // Sample f(x) at ~600 points over the visible x-range + evaluate f(x0) and exact f'(x0)
   const curveData = useMemo(() => {
     const trimmed = fn.trim();
     if (!trimmed) {
       return {
         xs: /** @type {number[]} */ ([]),
         ys: /** @type {(number | null)[]} */ ([]),
+        y0: /** @type {number | null} */ (null),
+        exactSlope: /** @type {number | null} */ (null),
         invalidCount: 0,
         parseError: 'Enter a function f(x) to plot.',
       };
     }
 
+    let node;
     let compiled;
     try {
-      compiled = parse(trimmed).compile();
+      node = parse(trimmed);
+      compiled = node.compile();
     } catch (err) {
       return {
         xs: /** @type {number[]} */ ([]),
         ys: /** @type {(number | null)[]} */ ([]),
+        y0: /** @type {number | null} */ (null),
+        exactSlope: /** @type {number | null} */ (null),
         invalidCount: 0,
         parseError:
           err instanceof Error ? err.message : 'Invalid function expression.',
       };
+    }
+
+    let y0 = /** @type {number | null} */ (null);
+    try {
+      const rawY0 = compiled.evaluate({ x });
+      const numY0 = typeof rawY0 === 'number' ? rawY0 : Number(rawY0);
+      if (Number.isFinite(numY0)) y0 = numY0;
+    } catch {
+      y0 = null;
+    }
+
+    let exactSlope = /** @type {number | null} */ (null);
+    try {
+      const derivNode = derivative(node, 'x');
+      const rawSlope = derivNode.evaluate({ x });
+      const numSlope =
+        typeof rawSlope === 'number' ? rawSlope : Number(rawSlope);
+      if (Number.isFinite(numSlope)) exactSlope = numSlope;
+    } catch {
+      exactSlope = null;
     }
 
     const [xMin, xMax] = activeRange;
@@ -119,10 +173,10 @@ export default function FunctionPlot() {
       }
     }
 
-    return { xs, ys, invalidCount, parseError: null };
-  }, [fn, activeRange]);
+    return { xs, ys, y0, exactSlope, invalidCount, parseError: null };
+  }, [fn, x, activeRange]);
 
-  // Compute stencil sample points for each selected method
+  // Compute numerical results & stencil sample points for each selected method
   const methodResults = useMemo(() => {
     if (curveData.parseError) return [];
     return methods.map((methodId) => compute(fn, x, h, methodId));
@@ -142,64 +196,177 @@ export default function FunctionPlot() {
         connectgaps: false,
         line: {
           color: tokens.textPrimary,
-          width: 2,
+          width: lineWidth,
         },
         hovertemplate: 'x = %{x:.5g}<br>f(x) = %{y:.5g}<extra>f(x)</extra>',
       });
     }
 
+    const halfSpan = Math.max(
+      h * 1.5,
+      (activeRange[1] - activeRange[0]) * 0.22
+    );
+
+    // True tangent line (thick neutral line) when comparison overlay is active
+    if (
+      showComparisonOverlay &&
+      curveData.y0 !== null &&
+      curveData.exactSlope !== null
+    ) {
+      const xLeft = x - halfSpan;
+      const xRight = x + halfSpan;
+      const yLeft = curveData.y0 + curveData.exactSlope * (xLeft - x);
+      const yRight = curveData.y0 + curveData.exactSlope * (xRight - x);
+
+      list.push({
+        type: 'scatter',
+        mode: 'lines',
+        name: 'Exact tangent',
+        x: [xLeft, xRight],
+        y: [yLeft, yRight],
+        line: {
+          color: tokens.textSecondary,
+          width: lineWidth + 1.5,
+          dash: 'solid',
+        },
+        hovertemplate: `Exact tangent (slope = ${curveData.exactSlope.toPrecision(
+          6
+        )})<br>x = %{x:.5g}<br>y = %{y:.5g}<extra></extra>`,
+      });
+    }
+
     for (const res of methodResults) {
-      if (res.samplePoints.length === 0) continue;
+      const isHidden = hiddenOverlayMethods.includes(res.method);
+      if (isHidden) continue;
+
       const meta = METHOD_MAP[res.method];
       const style = METHOD_STYLES[res.method];
       const color = getMethodColor(res.method, theme);
 
-      list.push({
-        type: 'scatter',
-        mode: 'markers',
-        name: `${meta.shortName} stencil`,
-        x: res.samplePoints.map((pt) => pt.x),
-        y: res.samplePoints.map((pt) => pt.y),
-        text: res.samplePoints.map((pt) =>
-          pt.label ? `${meta.shortName}: ${pt.label}` : meta.shortName
-        ),
-        marker: {
-          color,
-          size: 9,
-          symbol: style.markerSymbol,
-          line: {
-            width: 1.5,
-            color: tokens.bgSurface,
+      // Secant/derivative overlays (when comparison overlay is enabled)
+      if (showComparisonOverlay && !res.error && Number.isFinite(res.value)) {
+        if (res.method === 'div2' && res.samplePoints.length === 3) {
+          // Draw the 3-point Newton quadratic interpolating parabola P2(t)
+          const [p0, p1, p2] = res.samplePoints;
+          const d01 = (p1.y - p0.y) / (p1.x - p0.x);
+          const d12 = (p2.y - p1.y) / (p2.x - p1.x);
+          const d012 = (d12 - d01) / (p2.x - p0.x);
+
+          const pMin = p0.x - 0.3 * h;
+          const pMax = p2.x + 0.3 * h;
+          const pStep = (pMax - pMin) / (PARABOLA_SAMPLES - 1);
+          const px = [];
+          const py = [];
+          for (let i = 0; i < PARABOLA_SAMPLES; i += 1) {
+            const t = pMin + i * pStep;
+            px.push(t);
+            py.push(p0.y + d01 * (t - p0.x) + d012 * (t - p0.x) * (t - p1.x));
+          }
+
+          list.push({
+            type: 'scatter',
+            mode: 'lines',
+            name: `${meta.shortName} P2(x) parabola`,
+            x: px,
+            y: py,
+            line: {
+              color,
+              width: lineWidth,
+              dash: style.dash,
+            },
+            hovertemplate: `${meta.shortName} P2(x) (slope at x0 = ${res.value.toPrecision(
+              6
+            )})<br>x = %{x:.5g}<br>P2(x) = %{y:.5g}<extra></extra>`,
+          });
+        } else if (curveData.y0 !== null) {
+          const xLeft = x - halfSpan;
+          const xRight = x + halfSpan;
+          const yLeft = curveData.y0 + res.value * (xLeft - x);
+          const yRight = curveData.y0 + res.value * (xRight - x);
+
+          list.push({
+            type: 'scatter',
+            mode: 'lines',
+            name: `${meta.shortName} line`,
+            x: [xLeft, xRight],
+            y: [yLeft, yRight],
+            line: {
+              color,
+              width: lineWidth,
+              dash: style.dash,
+            },
+            hovertemplate: `${meta.shortName} (slope = ${res.value.toPrecision(
+              6
+            )})<br>x = %{x:.5g}<br>y = %{y:.5g}<extra></extra>`,
+          });
+        }
+      }
+
+      // Stencil sample point markers
+      if (showSampleMarkers && res.samplePoints.length > 0) {
+        list.push({
+          type: 'scatter',
+          mode: 'markers',
+          name: `${meta.shortName} stencil`,
+          x: res.samplePoints.map((pt) => pt.x),
+          y: res.samplePoints.map((pt) => pt.y),
+          text: res.samplePoints.map((pt) =>
+            pt.label ? `${meta.shortName}: ${pt.label}` : meta.shortName
+          ),
+          marker: {
+            color,
+            size: 9,
+            symbol: style.markerSymbol,
+            line: {
+              width: 1.5,
+              color: tokens.bgSurface,
+            },
           },
-        },
-        hovertemplate:
-          '%{text}<br>x = %{x:.6g}<br>f(x) = %{y:.6g}<extra></extra>',
-      });
+          hovertemplate:
+            '%{text}<br>x = %{x:.6g}<br>f(x) = %{y:.6g}<extra></extra>',
+        });
+      }
     }
 
     return list;
-  }, [curveData, fn, methodResults, theme, tokens]);
+  }, [
+    curveData,
+    fn,
+    methodResults,
+    theme,
+    tokens,
+    lineWidth,
+    activeRange,
+    h,
+    x,
+    showComparisonOverlay,
+    showSampleMarkers,
+    hiddenOverlayMethods,
+  ]);
 
   const layout = useMemo(
     () => ({
       autosize: true,
       height: 380,
-      margin: { l: 54, r: 20, t: 24, b: 46 },
+      margin: { l: 54, r: 20, t: 20, b: 44 },
       paper_bgcolor: tokens.plotBg,
       plot_bgcolor: tokens.plotBg,
       font: {
         color: tokens.textSecondary,
         size: 12,
       },
+      showlegend: false,
       xaxis: {
         title: { text: 'x' },
         range: activeRange,
+        showgrid: showGrid,
         gridcolor: tokens.plotGrid,
         zerolinecolor: tokens.plotZero,
         linecolor: tokens.plotAxis,
       },
       yaxis: {
         title: { text: 'f(x)' },
+        showgrid: showGrid,
         gridcolor: tokens.plotGrid,
         zerolinecolor: tokens.plotZero,
         linecolor: tokens.plotAxis,
@@ -220,14 +387,9 @@ export default function FunctionPlot() {
           },
         },
       ],
-      legend: {
-        orientation: 'h',
-        y: -0.2,
-        x: 0,
-      },
       hovermode: 'closest',
     }),
-    [activeRange, tokens, x]
+    [activeRange, showGrid, tokens, x]
   );
 
   /**
@@ -273,10 +435,15 @@ export default function FunctionPlot() {
   };
 
   const methodErrors = methodResults.filter((r) => r.error);
+  const showDiv2Note =
+    showComparisonOverlay &&
+    methods.includes('div2') &&
+    !hiddenOverlayMethods.includes('div2');
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Header & Style Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-base font-semibold text-primary">
             Function &amp; Stencil Plot
@@ -287,17 +454,67 @@ export default function FunctionPlot() {
           </p>
         </div>
 
-        {customRange !== null && (
-          <button
-            type="button"
-            onClick={() => setCustomRange(null)}
-            className="rounded-md border border-border-strong bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-muted-bg"
-          >
-            Reset view
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
+            <input
+              type="checkbox"
+              checked={showComparisonOverlay}
+              onChange={(e) => setShowComparisonOverlay(e.target.checked)}
+              className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
+            />
+            Comparison overlay
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
+            <input
+              type="checkbox"
+              checked={showSampleMarkers}
+              onChange={(e) => setShowSampleMarkers(e.target.checked)}
+              className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
+            />
+            Markers
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs font-medium text-primary">
+            <input
+              type="checkbox"
+              checked={showGrid}
+              onChange={(e) => setShowGrid(e.target.checked)}
+              className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-primary)]"
+            />
+            Grid
+          </label>
+
+          <div className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2.5 py-1 text-xs text-primary">
+            <label htmlFor="plot-line-width" className="text-muted">
+              Width
+            </label>
+            <select
+              id="plot-line-width"
+              value={lineWidth}
+              onChange={(e) => setLineWidth(Number(e.target.value))}
+              className="bg-transparent font-mono text-xs font-medium text-primary focus:outline-none"
+            >
+              <option value={1.5}>1.5px</option>
+              <option value={2}>2px</option>
+              <option value={3}>3px</option>
+              <option value={4}>4px</option>
+            </select>
+          </div>
+
+          {customRange !== null && (
+            <button
+              type="button"
+              onClick={() => setCustomRange(null)}
+              className="rounded-md border border-border-strong bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-muted-bg"
+            >
+              Reset view
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* Main Plotly Canvas */}
       {curveData.parseError ? (
         <div className="flex h-[380px] items-center justify-center rounded-lg border border-red-500/30 bg-red-500/5 p-6 text-center text-sm text-red-600 dark:text-red-400">
           {curveData.parseError}
@@ -318,6 +535,98 @@ export default function FunctionPlot() {
             onClick={handleClick}
           />
         </div>
+      )}
+
+      {/* Interactive Legend (toggle on/off per method + exact tangent indicator) */}
+      <div
+        aria-label="Plot legend"
+        className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-elevated/60 px-3 py-2"
+      >
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+          Legend:
+        </span>
+
+        {showComparisonOverlay && curveData.exactSlope !== null && (
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 py-1 text-xs text-secondary">
+            <span
+              className="inline-block h-1 w-5 rounded-full"
+              style={{ backgroundColor: tokens.textSecondary }}
+              aria-hidden="true"
+            />
+            Exact tangent
+          </span>
+        )}
+
+        {methods.length === 0 ? (
+          <span className="text-xs text-muted">No methods selected.</span>
+        ) : (
+          methods.map((methodId) => {
+            const meta = METHOD_MAP[methodId];
+            const style = METHOD_STYLES[methodId];
+            const color = getMethodColor(methodId, theme);
+            const isHidden = hiddenOverlayMethods.includes(methodId);
+
+            return (
+              <button
+                key={methodId}
+                type="button"
+                onClick={() => toggleOverlayMethod(methodId)}
+                aria-pressed={!isHidden}
+                title={
+                  isHidden
+                    ? `Show ${meta.name} on plot`
+                    : `Hide ${meta.name} on plot`
+                }
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-opacity ${
+                  isHidden
+                    ? 'border-border-subtle bg-surface/50 text-muted opacity-50'
+                    : 'border-border-strong bg-surface text-primary hover:bg-elevated'
+                }`}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="20"
+                  height="8"
+                  viewBox="0 0 20 8"
+                >
+                  <line
+                    x1="1"
+                    y1="4"
+                    x2="19"
+                    y2="4"
+                    stroke={color}
+                    strokeWidth="2.5"
+                    strokeDasharray={DASH_ARRAY_MAP[style.dash]}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span>{meta.shortName}</span>
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      {/* Three-point div2 curvature note */}
+      {showDiv2Note && (
+        <p className="rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-secondary">
+          <strong className="font-semibold text-primary">
+            Div. Diff 2 (3-point curvature):
+          </strong>{' '}
+          Draws the Newton quadratic interpolating parabola{' '}
+          <span className="font-mono">
+            P<sub>2</sub>(x)
+          </span>{' '}
+          passing through{' '}
+          <span className="font-mono">
+            x<sub>0</sub>, x<sub>0</sub>+h, x<sub>0</sub>+2h
+          </span>{' '}
+          and evaluates{' '}
+          <span className="font-mono">
+            P<sub>2</sub>&prime;(x<sub>0</sub>)
+          </span>
+          .
+        </p>
       )}
 
       {!curveData.parseError && curveData.invalidCount > 0 && (
