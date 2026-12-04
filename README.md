@@ -1,36 +1,27 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+# Numerical Differentiation Calculator — Numerical Core
 
-## Getting Started
+This branch contains my part of the Numerical Differentiation Calculator project: expression parsing, input validation, numerical differentiation methods, exact derivative error calculation, and unit tests.
 
-First, run the development server:
+## Files
+
+- `src/lib/numerical/parser.js` — parses the function string using `mathjs` (`parse` and `compile`, no `eval`), checks the AST against a whitelist of allowed symbols (`x`, `pi`, `e`), operators, and standard math functions, maps `ln(...)` to `log(...)`, and catches complex/NaN/Infinity results.
+- `src/lib/numerical/methods.js` — implements the five methods (`forward`, `backward`, `central`, `div1`, `div2`) using a shared stencil evaluation helper.
+- `src/lib/numerical/compute.js` — validates `x` and `h`, computes the symbolic exact derivative with `math.derivative` (returns `undefined` if it cannot be differentiated or evaluated), calculates `absError` and `relError`, and returns a `DiffResult`.
+- `src/lib/engine.js` — connects the UI to `compute()` in `src/lib/numerical/compute.js`.
+- `src/lib/numerical/compute.test.js` — Vitest unit tests for known derivatives (`sin(x)`, `x^3`, `exp(x)`, `ln(x)`), error edge cases, singularities, complex outputs, and parser whitelist checks.
+
+## Notes on the Implementation
+
+- **Second divided difference (`div2`):** Since `f[x0, x1, x2]` by itself approximates `f''(x0) / 2` instead of `f'(x0)`, `div2` returns the derivative of the 3-point Newton quadratic at `x0`: `f[x0, x1] - h * f[x0, x1, x2]`. This is `O(h^2)` accurate and matches the quadratic curve shown on the plot.
+- **Relative error:** When `exact === 0`, `relError` is returned as `undefined` instead of dividing by zero.
+- **Discontinuities and complex values:** Every stencil point is checked to make sure `f(x)` is a finite real number. Cases like `1/x` at `0` or `sqrt(-1)` return an error message instead of crashing or returning `Infinity`.
+
+## Running
 
 ```bash
+npm install
+npm test
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Open `http://localhost:3000` in your browser after running `npm run dev`.
