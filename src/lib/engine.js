@@ -4,7 +4,7 @@
  * replace the imports in this file.
  */
 
-import { compute as mockCompute } from './mock/compute';
+import { compute as numericalCompute } from './numerical/compute';
 import { errorSeries as mockErrorSeries } from './mock/errorSeries';
 
 /** @typedef {import('./contracts').MethodId} MethodId */
@@ -20,7 +20,7 @@ import { errorSeries as mockErrorSeries } from './mock/errorSeries';
  * @returns {DiffResult}
  */
 export function compute(fnString, x, h, method) {
-  return mockCompute(fnString, x, h, method);
+  return numericalCompute(fnString, x, h, method);
 }
 
 /**
