@@ -4,8 +4,12 @@
  * replace the imports in this file.
  */
 
-import { compute as numericalCompute } from './numerical/compute';
-import { errorSeries as mockErrorSeries } from './mock/errorSeries';
+import { compute as numericalCompute } from "./numerical/compute";
+import { errorSeries as numericalErrorSeries } from "./numerical/errorSeries.js";
+import {
+  analyzeError as numericalAnalyzeError,
+  recommendH as numericalRecommendH,
+} from "./numerical/analyzeError.js";
 
 /** @typedef {import('./contracts').MethodId} MethodId */
 /** @typedef {import('./contracts').DiffResult} DiffResult */
@@ -32,5 +36,26 @@ export function compute(fnString, x, h, method) {
  * @returns {ErrorSeriesPoint[]}
  */
 export function errorSeries(fnString, x, method, count) {
-  return mockErrorSeries(fnString, x, method, count);
+  return numericalErrorSeries(fnString, x, method, count);
+}
+
+/**
+ * Full error analysis: per-h truncation / round-off / total bound, theoretical
+ * and empirical optimal h, observed convergence order, warnings.
+ * @param {string} fnString
+ * @param {number} x
+ * @param {MethodId} method
+ */
+export function analyzeError(fnString, x, method) {
+  return numericalAnalyzeError(fnString, x, method);
+}
+
+/**
+ * "Recommended h" card: { theoretical, empirical, robustEmpirical, source, observedOrder }.
+ * @param {string} fnString
+ * @param {number} x
+ * @param {MethodId} method
+ */
+export function recommendH(fnString, x, method) {
+  return numericalRecommendH(fnString, x, method);
 }
