@@ -1,0 +1,108 @@
+{
+  "precision": "JavaScript Number / IEEE-754 double precision",
+  "comparison": "Use tolerance-based comparison, not strict equality.",
+  "examples": {
+    "EX-01": {
+      "x": 2,
+      "h": 0.1,
+      "exact": 4,
+      "forward": 4.1,
+      "backward": 3.9,
+      "central": 4.0,
+      "div1": 4.100000000000001,
+      "div2": 3.999999999999999
+    },
+    "EX-02": {
+      "x": 2,
+      "h": 0.1,
+      "exact": 12,
+      "forward": 12.61,
+      "backward": 11.41,
+      "central": 12.01,
+      "div1": 12.61000000000001,
+      "div2": 11.980000000000004
+    },
+    "EX-03": {
+      "x": 1,
+      "h": 0.01,
+      "exact": 0.5403023058681398,
+      "forward": 0.536085981011869,
+      "backward": 0.544500620737598,
+      "central": 0.540293300874733,
+      "div1": 0.536085981011869,
+      "div2": 0.5403201049504147
+    },
+    "EX-04": {
+      "x": 0,
+      "h": 0.01,
+      "exact": 1,
+      "forward": 1.00501670841679,
+      "backward": 0.995016625083189,
+      "central": 1.00001666674999,
+      "div1": 1.005016708416795,
+      "div2": 0.999966415495801
+    },
+    "EX-05": {
+      "x": 0.1,
+      "h": 0.001,
+      "exact": 10,
+      "forward": 9.95033085316788,
+      "backward": 10.0503358535016,
+      "central": 10.0003333533347,
+      "div1": 9.950330853167877,
+      "div2": 9.999348058246094
+    },
+    "EX-06": {
+      "x": 0,
+      "h": 0.01,
+      "exact": 0,
+      "forward": 0.0001,
+      "backward": 0.0001,
+      "central": 0.0001,
+      "div1": 0.00010000000000000002,
+      "div2": -0.0002,
+      "relative_error": null
+    },
+    "EX-07": {
+      "x": 0,
+      "h": 0.01,
+      "exact": null,
+      "forward": 1,
+      "backward": -1,
+      "central": 0,
+      "status": "not-differentiable"
+    },
+    "EX-08": {
+      "x": 0.1,
+      "h": 0.001,
+      "exact": -100,
+      "forward": -99.0099009900991,
+      "backward": -101.0101010101,
+      "central": -100.0100010001,
+      "div1": -99.0099009900991,
+      "div2": -99.98058629392315
+    },
+    "EX-09": {
+      "x": 1,
+      "h": 0.01,
+      "exact": -0.5,
+      "forward": -0.49750012375625596,
+      "backward": -0.5024998737437558,
+      "central": -0.4999999987500059,
+      "div1": -0.49750012375625596,
+      "div2": -0.49999926731255084
+    },
+    "EX-10": {
+      "x": -1,
+      "h": 0.01,
+      "exact": null,
+      "status": "invalid-domain"
+    },
+    "EX-11": {
+      "x": 0,
+      "h": 0.01,
+      "exact": null,
+      "status": "invalid-domain"
+    }
+  }
+}
